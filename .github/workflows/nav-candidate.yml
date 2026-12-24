@@ -19,13 +19,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 5ad0f56d526ab2efd1168ee2bd04c2b36f7a035d
+          ref: 2149b93b6ac759b5e1e42bb7a70a011e150a6c21
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24'
       - run: npm ci --no-audit --no-fund
       - run: |
-          if ((git rev-parse HEAD) -ne "5ad0f56d526ab2efd1168ee2bd04c2b36f7a035d") { throw "head" }
+          if ((git rev-parse HEAD) -ne "2149b93b6ac759b5e1e42bb7a70a011e150a6c21") { throw "head" }
           npm test -- --maxWorkers=1 tests/architecture/documentPackaging.test.ts
           if ($LASTEXITCODE) { throw "packaging" }
           $s = Get-Content scripts/test-package-contents.ps1 -Raw
@@ -47,3 +47,5 @@ jobs:
               "$n delta=$Delta rejected=$rejected"
             }
           }
+      - run: npm run typecheck
+      - run: npm test -- --maxWorkers=1 tests/documents tests/plugins/documents/globalSearch.test.tsx tests/plugins/documents/navigationScope.test.ts tests/plugins/documents/navigationPreference.test.ts
