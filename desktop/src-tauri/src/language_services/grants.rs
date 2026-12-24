@@ -72,18 +72,25 @@ impl Ledger {
     // Another instance cannot edit a locked ledger. A durable fence still
     // prevents it from blessing old grants on shutdown.
     pub fn fence(home: &Path) -> io::Result<()> {
-        let path=home.join("revoked-v1");
-        if path.is_symlink(){return Err(invalid())}
-        let marker=File::options().create(true).truncate(false).write(true).open(path)?;
+        let path = home.join("revoked-v1");
+        if path.is_symlink() {
+            return Err(invalid());
+        }
+        let marker = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)?;
         marker.set_len(1)?;
         marker.sync_all()
     }
-    pub fn current(&self)->bool {
-        let marker=self.home.join("revoked-v1");
-        !marker.is_symlink() && match marker.metadata() {
-            Ok(meta)=>meta.len()==0,
-            Err(err)=>err.kind()==io::ErrorKind::NotFound,
-        }
+    pub fn current(&self) -> bool {
+        let marker = self.home.join("revoked-v1");
+        !marker.is_symlink()
+            && match marker.metadata() {
+                Ok(meta) => meta.len() == 0,
+                Err(err) => err.kind() == io::ErrorKind::NotFound,
+            }
     }
     pub fn open(private: Option<&Path>) -> io::Result<Self> {
         let home = private.ok_or_else(invalid)?;
@@ -117,12 +124,18 @@ impl Ledger {
         // changed preferences failed mid-flight. Exit must explicitly call finish.
         file.set_len(0)?;
         file.sync_all()?;
-        let mut ledger=Self{file,records,home};
+        let mut ledger = Self {
+            file,
+            records,
+            home,
+        };
         if !ledger.current() {
             ledger.records.clear();
-            let marker=ledger.home.join("revoked-v1");
-            if marker.is_symlink(){return Err(invalid())}
-            let marker=File::options().write(true).open(marker)?;
+            let marker = ledger.home.join("revoked-v1");
+            if marker.is_symlink() {
+                return Err(invalid());
+            }
+            let marker = File::options().write(true).open(marker)?;
             marker.set_len(0)?;
             marker.sync_all()?;
         }
@@ -139,7 +152,9 @@ impl Ledger {
         new_generation: impl FnOnce() -> u128,
     ) -> io::Result<String> {
         // Failed revalidation must not leave a reusable grant behind.
-        if !self.current(){return Err(invalid())}
+        if !self.current() {
+            return Err(invalid());
+        }
         let previous = self.records.remove(project);
         let canonical = root.canonicalize()?;
         if physical_id.is_empty()
@@ -184,7 +199,59 @@ impl Ledger {
         if path.is_symlink() || path.canonicalize()? != path {
             return Err(invalid());
         }
+        if !self
+            .records
+            .values()
+            .any(|entry| entry["generation"] == generation)
+        {
+            return Err(invalid());
+        }
+        let marker = path.join("registered-v1");
+        if !marker.try_exists()? {
+            let mut file = File::options().create_new(true).write(true).open(&marker)?;
+            file.write_all(generation.as_bytes())?;
+            file.sync_all()?;
+        }
+        if !Self::marked(&path, generation)? {
+            return Err(invalid());
+        }
         Ok(path)
+    }
+    // Quota membership lasts beyond revocation. It never grants access.
+    fn marked(path: &Path, key: &str) -> io::Result<bool> {
+        let marker = path.join("registered-v1");
+        if !marker.try_exists()? {
+            return Ok(false);
+        }
+        let meta = marker.symlink_metadata()?;
+        if !meta.is_file() || meta.len() != 32 || marker.canonicalize()? != marker {
+            return Err(invalid());
+        }
+        Ok(fs::read(marker)? == key.as_bytes())
+    }
+    pub fn registered(&self) -> io::Result<Vec<PathBuf>> {
+        let mut dirs = Vec::new();
+        for row in fs::read_dir(&self.home)? {
+            let row = row?;
+            let Ok(name) = row.file_name().into_string() else {
+                continue;
+            };
+            if name.len() != 32 || !name.bytes().all(|c| c.is_ascii_hexdigit()) {
+                continue;
+            }
+            let dir = row.path();
+            if !row.file_type()?.is_dir() || dir.canonicalize()? != dir {
+                return Err(invalid());
+            }
+            if Self::marked(&dir, &name)? {
+                dirs.push(dir)
+            }
+        }
+        Ok(dirs)
+    }
+    #[cfg(windows)]
+    pub fn trim(&self, limit: u64) -> io::Result<u64> {
+        hyper_lsp_core::index::trim_caches(&self.registered()?, limit).map_err(|_| invalid())
     }
     pub fn transition(&mut self, old: Option<&str>, new: Option<&str>) {
         self.records
@@ -194,7 +261,9 @@ impl Ledger {
         self.records.remove(project);
     }
     pub fn finish(mut self) -> io::Result<()> {
-        if !self.current(){return Err(invalid())}
+        if !self.current() {
+            return Err(invalid());
+        }
         let bytes = serde_json::to_vec(&self.records).map_err(|_| invalid())?;
         if bytes.len() > 1_048_560 {
             return Err(invalid());

@@ -30,4 +30,4 @@ jobs:
       - if: always()
         run: cargo test --locked --manifest-path java-navigation-g1/Cargo.toml --test grants --test lifecycle --test shared_runtime -- --test-threads=1
       - if: always()
-        run: npm test -- --maxWorkers=1 tests/documents/codeSettings.test.tsx tests/plugins/documents/navigationScope.test.ts tests/documents/navigationQ13.test.tsx tests/documents/historyStorage.test.ts tests/plugins/documents/navigationPreference.test.ts
+        run: npm test -- --maxWorkers=1 tests/documents tests/plugins/documents/globalSearch.test.tsx tests/plugins/documents/navigationScope.test.ts tests/plugins/documents/navigationPreference.test.ts

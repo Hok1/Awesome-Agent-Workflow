@@ -114,7 +114,7 @@ it("真实设置组件等待宿主授权，语言联动 HTTP，撤销保留内�
     await screen.findByText("已重建可分析部分，覆盖不完整");
     expect(rebuild).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByText("展开诊断"));
-    expect(screen.getByText("0.1.1 · c858cb3d")).toBeTruthy();
+    expect(screen.getByText("0.1.2 · ed86aef4")).toBeTruthy();
   } finally {
     act(() => {
       preference.set(false);

@@ -1,16 +1,37 @@
 use super::*;
 use crate::language_services::grants::{self, Ledger};
 use std::sync::atomic::AtomicBool;
-static LOCAL:std::sync::OnceLock<PathBuf>=std::sync::OnceLock::new();
-pub(crate) fn set_local(data:&Path){let _=LOCAL.set(data.to_owned());}
-fn inactive_change(data:&Path,edit:impl FnOnce(&mut Ledger)){
-    if let Some(local)=LOCAL.get() && let Some(home)=super::private::home(data,local,false)
-        && home.join("grants-v1").exists(){
+static LOCAL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+pub(crate) fn set_local(data: &Path) {
+    let _ = LOCAL.set(data.to_owned());
+}
+fn inactive_change(data: &Path, edit: impl FnOnce(&mut Ledger)) {
+    if let Some(local) = LOCAL.get()
+        && let Some(home) = super::private::home(data, local, false)
+        && home.join("grants-v1").exists()
+    {
         match Ledger::open(Some(&home)) {
-            Ok(mut offline)=>{edit(&mut offline);let _=offline.finish();}
-            Err(_)=>{let _=Ledger::fence(&home);}
+            Ok(mut offline) => {
+                edit(&mut offline);
+                let _ = offline.finish();
+            }
+            Err(_) => {
+                let _ = Ledger::fence(&home);
+            }
         }
     }
+}
+static QUOTA_FAILED: AtomicBool = AtomicBool::new(false);
+pub(super) fn quota_failed() -> bool {
+    QUOTA_FAILED.load(Ordering::Acquire)
+}
+fn maintain(ledger: &Ledger) -> bool {
+    #[cfg(windows)]
+    let ok = ledger.trim(hyper_lsp_core::index::GLOBAL_BYTES).is_ok();
+    #[cfg(not(windows))]
+    let ok = false;
+    QUOTA_FAILED.store(!ok, Ordering::Release);
+    ok
 }
 static EXITING: AtomicBool = AtomicBool::new(false);
 // Only the native consent handler installs a ledger.
@@ -92,7 +113,9 @@ pub(crate) fn workspace_will_change(data: &Path, before: Option<&str>, after: Op
         && dir.as_path() == data
     {
         registry.transition(before, after);
-    }else{inactive_change(data,|l|l.transition(before,after));}
+    } else {
+        inactive_change(data, |l| l.transition(before, after));
+    }
     revoke_matching(data, |s| {
         grants::changed(before, after, &s.owner.project)
             && (grants::removed(after, &s.owner.project)
@@ -106,7 +129,9 @@ pub(crate) fn composition_will_change(data: &Path, owner: &SessionIdentity) {
         && dir.as_path() == data
     {
         registry.revoke(&owner.project);
-    }else{inactive_change(data,|l|l.revoke(&owner.project));}
+    } else {
+        inactive_change(data, |l| l.revoke(&owner.project));
+    }
     revoke_matching(data, |s| s.owner == *owner && !s.links.is_empty());
 }
 pub(crate) fn shutdown() {
@@ -121,19 +146,27 @@ pub(super) fn finish_registry() {
     if let Ok(mut slot) = REGISTRY.lock()
         && let Some((_, ledger)) = slot.take()
         && released()
-        && ledger.finish().is_err()
     {
-        eprintln!("navigation: grant registry not committed")
+        if !maintain(&ledger) {
+            eprintln!("navigation: cache disk maintenance incomplete")
+        }
+        if ledger.finish().is_err() {
+            eprintln!("navigation: grant registry not committed")
+        }
     }
 }
 // Caller serializes changes with workspace writes and new bindings.
-pub(super) fn fenced(data:&Path)->bool{
-    REGISTRY.lock().map_or(true,|slot|slot.as_ref().is_some_and(|(dir,ledger)|dir==data && !ledger.current()))
+pub(super) fn fenced(data: &Path) -> bool {
+    REGISTRY.lock().map_or(true, |slot| {
+        slot.as_ref()
+            .is_some_and(|(dir, ledger)| dir == data && !ledger.current())
+    })
 }
 pub(super) fn permitted(data: &Path) -> bool {
-    REGISTRY
-        .lock()
-        .is_ok_and(|slot| slot.as_ref().is_some_and(|(dir, l)| dir == data && l.current()))
+    REGISTRY.lock().is_ok_and(|slot| {
+        slot.as_ref()
+            .is_some_and(|(dir, l)| dir == data && l.current())
+    })
 }
 pub(super) fn forget(data: &Path, project: &str) {
     if let Ok(mut slot) = REGISTRY.lock()
@@ -151,11 +184,16 @@ pub(super) fn policy(data: &Path, private: Option<&Path>, accept: bool) -> bool 
         // Discard the disarmed ledger. No clean marker even if Core cleanup fails.
         slot.take();
         if let Some(home) = private.filter(|p| p.join("grants-v1").exists()) {
-            if Ledger::open(Some(home)).is_err(){let _=Ledger::fence(home);}
+            if Ledger::open(Some(home)).is_err() {
+                let _ = Ledger::fence(home);
+            }
         }
         return false;
     }
-    if slot.as_ref().is_some_and(|(dir, l)| dir == data && l.current()) {
+    if slot
+        .as_ref()
+        .is_some_and(|(dir, l)| dir == data && l.current())
+    {
         return true;
     }
     slot.take();
@@ -192,6 +230,9 @@ pub(super) fn open_domain(
             .authorized(project, snapshot, primary, physical, || nonce)
             .ok()?;
         let path = ledger.directory(&generation, root).ok()?;
+        if !maintain(ledger) {
+            return None;
+        }
         Some((generation, path))
     })();
     if let Some((generation, path)) = durable {

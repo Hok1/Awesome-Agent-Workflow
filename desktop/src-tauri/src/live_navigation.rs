@@ -1,7 +1,7 @@
 mod lifecycle;
 mod linked;
-mod private;
 mod memory;
+mod private;
 mod settings;
 pub(crate) use lifecycle::{composition_will_change, set_local, shutdown, workspace_will_change};
 mod text;
@@ -104,7 +104,8 @@ pub fn language(name: &str) -> Option<Language> {
         "rs" => Some(Language::Rust),
         "toml" if name.rsplit('/').next() == Some("Cargo.toml") => Some(Language::Rust),
         _ => None,
-    }.filter(|kind| settings::enabled(*kind))
+    }
+    .filter(|kind| settings::enabled(*kind))
 }
 fn active() -> Option<Arc<Scope>> {
     ACTIVE.lock().ok()?.clone()
@@ -120,7 +121,10 @@ enum ReadPlan<'a> {
 }
 impl Scope {
     fn verify(&self) -> Result<()> {
-        if lifecycle::closing() || self.revoked.load(Ordering::Acquire) || lifecycle::fenced(&self.data) {
+        if lifecycle::closing()
+            || self.revoked.load(Ordering::Acquire)
+            || lifecycle::fenced(&self.data)
+        {
             return Err(STALE.into());
         }
         let path = self.owner.directory(&self.data).join("identity.json");
@@ -391,7 +395,7 @@ impl Scope {
             Some("references" | "routes" | "routeSearch") => Operation::References,
             _ => return Err("无效操作".into()),
         };
-        let rebuilding=input["op"]=="rebuild";
+        let rebuilding = input["op"] == "rebuild";
         let symbols = op == Operation::WorkspaceSymbol;
         let catalog = input["op"] == "routeSearch";
         let routes = catalog || input["op"] == "routes";
@@ -480,7 +484,7 @@ impl Scope {
         if rebuilding && cache.partial {
             return Ok(json!({"complete":false,"indexed":0,"limited":true}));
         }
-        let mut indexed=0usize;
+        let mut indexed = 0usize;
         if symbols && cache.partial && (matches!(plan, ReadPlan::All) || cache.pending.is_empty()) {
             use sha2::{Digest, Sha256};
             let mut names = cache
@@ -681,18 +685,29 @@ impl Scope {
                     .unwrap()
                     .1;
                 if rebuilding {
-                    let cancel=Cancellation::default();
-                    *self.token.lock().map_err(|_|STALE)?=Some(cancel.clone());
-                    for (path,text) in &cache.disk {
-                        if language(path)!=Some(lang) || path.ends_with("Cargo.toml"){continue}
-                        self.check(seq,epoch)?;
-                        if cache.dirty.contains_key(path){complete=false;continue}
-                        match w.outline(path,text,None,&||self.epoch.load(Ordering::Acquire),&cancel){
-                            Ok(Some(_))=>indexed+=1,
-                            _=>complete=false,
+                    let cancel = Cancellation::default();
+                    *self.token.lock().map_err(|_| STALE)? = Some(cancel.clone());
+                    for (path, text) in &cache.disk {
+                        if language(path) != Some(lang) || path.ends_with("Cargo.toml") {
+                            continue;
+                        }
+                        self.check(seq, epoch)?;
+                        if cache.dirty.contains_key(path) {
+                            complete = false;
+                            continue;
+                        }
+                        match w.outline(
+                            path,
+                            text,
+                            None,
+                            &|| self.epoch.load(Ordering::Acquire),
+                            &cancel,
+                        ) {
+                            Ok(Some(_)) => indexed += 1,
+                            _ => complete = false,
                         }
                     }
-                    continue
+                    continue;
                 }
                 if routes {
                     route_view.register(w).map_err(|_| STALE)?;
@@ -859,10 +874,12 @@ impl Scope {
                 }
             }
         }
-        if rebuilding{
+        if rebuilding {
             self.verify()?;
-            self.check(seq,epoch)?;
-            return Ok(json!({"complete":complete && indexed>0 && cache.dirty.is_empty(),"indexed":indexed}));
+            self.check(seq, epoch)?;
+            return Ok(
+                json!({"complete":complete && indexed>0 && cache.dirty.is_empty(),"indexed":indexed}),
+            );
         }
         if catalog {
             let mut window =
@@ -1273,5 +1290,5 @@ fn bind(data: PathBuf, input: Value) -> Result<Value> {
     Ok(json!({"root":root,"session":ticket,"related":related}))
 }
 
-#[cfg(all(test,windows))]
+#[cfg(all(test, windows))]
 mod persistence_test;

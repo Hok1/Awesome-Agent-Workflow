@@ -147,13 +147,54 @@ fn missing_membership_invalidates_previous_generation() {
 }
 
 #[test]
-fn second_writer_fences_clean_exit(){
- let home=dir();let root=dir();let good=state(true,"D:/lib");
- let mut one=Ledger::open(Some(&home)).unwrap();
- let generation=one.authorized(ID,Some(&good),&root,"id",||1).unwrap();
- Ledger::fence(&home).unwrap();
- assert!(!one.current());
- assert!(one.finish().is_err());
- let mut two=Ledger::open(Some(&home)).unwrap();
- assert_ne!(generation,two.authorized(ID,Some(&good),&root,"id",||2).unwrap());
+fn second_writer_fences_clean_exit() {
+    let home = dir();
+    let root = dir();
+    let good = state(true, "D:/lib");
+    let mut one = Ledger::open(Some(&home)).unwrap();
+    let generation = one.authorized(ID, Some(&good), &root, "id", || 1).unwrap();
+    Ledger::fence(&home).unwrap();
+    assert!(!one.current());
+    assert!(one.finish().is_err());
+    let mut two = Ledger::open(Some(&home)).unwrap();
+    assert_ne!(
+        generation,
+        two.authorized(ID, Some(&good), &root, "id", || 2).unwrap()
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn quota_sees_all_registered_generations_without_reauthorizing_them() {
+    use hyper_lsp_core::index::Index;
+    let home = dir();
+    let root = dir();
+    let mut ledger = Ledger::open(Some(&home)).unwrap();
+    let good = state(true, "D:/lib");
+    let token = ledger
+        .authorized(ID, Some(&good), &root, "a", || 1)
+        .unwrap();
+    let first = ledger.directory(&token, &root).unwrap();
+    drop(Index::open(&first, "a").unwrap());
+    ledger.revoke(ID);
+    let token = ledger
+        .authorized(ID, Some(&good), &root, "b", || 2)
+        .unwrap();
+    let second = ledger.directory(&token, &root).unwrap();
+    let live = Index::open(&second, "b").unwrap();
+    let unregistered = home.join("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    drop(Index::open(&unregistered, "unknown").unwrap());
+    assert_eq!(ledger.registered().unwrap().len(), 2);
+    assert!(ledger.trim(0).is_err());
+    assert!(!first.join("index-v1.sqlite").exists());
+    assert!(second.join("index-v1.sqlite").exists());
+    assert!(unregistered.join("index-v1.sqlite").exists());
+    drop(live);
+    drop(ledger);
+    let mut cold = Ledger::open(Some(&home)).unwrap();
+    assert_eq!(cold.registered().unwrap().len(), 2);
+    assert_ne!(
+        cold.authorized(ID, Some(&good), &root, "b", || 3).unwrap(),
+        token
+    );
 }

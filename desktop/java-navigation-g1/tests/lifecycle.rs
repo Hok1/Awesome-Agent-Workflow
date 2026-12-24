@@ -22,7 +22,7 @@ mod storage_preferences {
 }
 type Result<T> = std::result::Result<T, String>;
 const STALE: &str = "stale";
-static SERIAL:Mutex<()>=Mutex::new(());
+static SERIAL: Mutex<()> = Mutex::new(());
 static ACTIVE: Mutex<Option<Arc<Scope>>> = Mutex::new(None);
 fn released() -> bool {
     ACTIVE.lock().unwrap().is_none()
@@ -64,7 +64,7 @@ impl Drop for Scope {
 mod lifecycle;
 #[test]
 fn last_reader_and_exit() {
-    let _serial=SERIAL.lock().unwrap();
+    let _serial = SERIAL.lock().unwrap();
     let root = std::env::temp_dir().join(format!(
         "aaw-hook-{}-{}",
         std::process::id(),
@@ -131,7 +131,7 @@ fn last_reader_and_exit() {
 }
 #[test]
 fn native_policy_restart_and_disable() {
-    let _serial=SERIAL.lock().unwrap();
+    let _serial = SERIAL.lock().unwrap();
     use desktop_java_g1::{Files, Language::Java};
     use hyper_lsp_core::Cancellation;
     let base = std::env::temp_dir().join(format!(
@@ -212,8 +212,10 @@ fn owner_directory_is_rechecked() {
     std::fs::create_dir_all(other.join("navigation-v1")).unwrap();
     assert!(private::home(&other, &other, true).is_none());
 }
-#[path="../../src-tauri/src/live_navigation/memory.rs"]
+#[path = "../../src-tauri/src/live_navigation/memory.rs"]
 mod memory;
-#[cfg(all(windows,target_arch="x86_64"))]
+#[cfg(all(windows, target_arch = "x86_64"))]
 #[test]
-fn resident_tree_snapshot(){assert!(memory::tree_pws().is_some_and(|n|n>0))}
+fn resident_tree_snapshot() {
+    assert!(memory::tree_pws().is_some_and(|n| n > 0))
+}

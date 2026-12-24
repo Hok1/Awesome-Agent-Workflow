@@ -5,6 +5,7 @@ export type IndexStatus = {
   loaded: number;
   files: number;
   stats: [number, number, number] | null;
+  quotaFailed?: boolean;
   treeBytes?: number | null;
   parses?: number[] | null;
   used: number;

@@ -33,10 +33,10 @@ const languages = [
 ] as const;
 const versions = {
   Desktop: version,
-  Core: "0.1.1 · c858cb3d",
-  Java: "0.1.1 · c1fc0a78",
-  Web: "0.1.1 · 8ee48705",
-  Rust: "0.1.1 · c08df460",
+  Core: "0.1.2 · ed86aef4",
+  Java: "0.1.2 · e75cef84",
+  Web: "0.1.2 · 2ce34a8e",
+  Rust: "0.1.2 · d2c451b6",
 };
 function Btn({
   children,
@@ -413,6 +413,16 @@ export function CodeIntelligenceSettings() {
           }
         >
           {local && status ? status.files + " 个已装入文件" : "未加载"}
+        </Row>
+        <Row
+          label="磁盘缓存预算"
+          desc="单个工作树目标 100 MB，全部已登记目录合计目标 1 GB。打开缓存和正常退出时检查，超额时由 Core 回收可安全清理的闲置索引。"
+        >
+          {status?.quotaFailed
+            ? "清理未完成，新增索引暂用内存"
+            : status?.allowed
+              ? "按需维护"
+              : "未启用"}
         </Row>
         <Row
           label="内存预算"
