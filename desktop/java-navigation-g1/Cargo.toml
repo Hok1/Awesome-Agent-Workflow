@@ -1,0 +1,14 @@
+[package]
+name = "desktop-java-g1"
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[dependencies]
+toml = "0.9"
+hyper-lsp-core = { git = "https://github.com/Hok1/hyper-lsp-core", rev = "c858cb3d92c7a27d12889955dde39d75f1a446bd", default-features = false, features = ["sqlite"] }
+hyper-java-lsp = { git = "https://github.com/Hok1/hyper-java-lsp", rev = "c1fc0a783d4ae185798e080254811920713a31be", default-features = false, features = ["persistent"] }
+hyper-web-lsp = { git = "https://github.com/Hok1/hyper-web-lsp", rev = "8ee487057896a0fb0702c1b4e69b988655238937", default-features = false }
+hyper-rust-lsp = { git = "https://github.com/Hok1/hyper-rust-lsp", rev = "c08df460f97fab735ec9ca256895b1fecb55ac84", default-features = false, features = ["sqlite"] }
+serde_json = "1"
+url = "2"

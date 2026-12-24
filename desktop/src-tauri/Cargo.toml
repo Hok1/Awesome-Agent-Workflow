@@ -21,6 +21,12 @@ serde_json = "1"
 tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
+toml = { version = "0.9", optional = true }
+hyper-lsp-core = { git = "https://github.com/Hok1/hyper-lsp-core", rev = "c858cb3d92c7a27d12889955dde39d75f1a446bd", default-features = false, features = ["sqlite"], optional = true }
+hyper-java-lsp = { git = "https://github.com/Hok1/hyper-java-lsp", rev = "c1fc0a783d4ae185798e080254811920713a31be", default-features = false, features = ["persistent"], optional = true }
+hyper-web-lsp = { git = "https://github.com/Hok1/hyper-web-lsp", rev = "8ee487057896a0fb0702c1b4e69b988655238937", default-features = false, optional = true }
+hyper-rust-lsp = { git = "https://github.com/Hok1/hyper-rust-lsp", rev = "c08df460f97fab735ec9ca256895b1fecb55ac84", default-features = false, features = ["sqlite"], optional = true }
+url = { version = "2", optional = true }
 tauri = { version = "2.13.0", features = ["protocol-asset", "tray-icon", "unstable"] }
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2.8.0"
@@ -102,7 +108,16 @@ features = ["rustls-tls"]
 tauri = { version = "2.13.0", features = ["test"] }
 tokio = { version = "1", features = ["test-util"] }
 
+[[bin]]
+name = "navigation-probe"
+path = "../java-navigation-g1/native.rs"
+required-features = ["navigation-probe"]
+test = false
+
 [features]
+default = ["local-navigation"]
+navigation-probe = ["local-navigation", "tauri/custom-protocol"]
+local-navigation = ["dep:hyper-lsp-core", "dep:hyper-java-lsp", "dep:hyper-web-lsp", "dep:hyper-rust-lsp", "dep:url", "dep:toml"]
 full-offline = []
 migration-smoke = []
 webview2-profile-ci = []
