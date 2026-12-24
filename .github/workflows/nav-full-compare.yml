@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rev: [cd58afdaaf425e531886a1b04295f2a4a6415324, 7de30a2b80fe0672f31d8d14bacae3b67e8f5e5e]
+        rev: [e8ffac98e50fb67e5145ff6cf5e7842bc96febe4]
     runs-on: windows-2022
     timeout-minutes: 60
     env:
