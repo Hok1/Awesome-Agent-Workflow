@@ -5,13 +5,19 @@ export type IndexStatus = {
   loaded: number;
   files: number;
   stats: [number, number, number] | null;
+  treeBytes?: number | null;
+  parses?: number[] | null;
   used: number;
 };
 type Action = "status" | "enable" | "disable" | "flags" | "clear";
 type Host = {
   run: (action: Action, mask?: number) => Promise<IndexStatus>;
   queries: (next?: string[]) => string[];
-  rebuild: () => Promise<boolean>;
+  rebuild: () => Promise<{
+    complete: boolean;
+    indexed: number;
+    limited?: boolean;
+  }>;
 };
 let host: Host | undefined;
 const initial = {
@@ -29,6 +35,7 @@ let state = {
   notice: "",
   status: undefined as IndexStatus | undefined,
   revision: 0,
+  binding: 0,
 };
 const listeners = new Set<() => void>();
 function update(patch: Partial<typeof state>) {
@@ -42,16 +49,24 @@ async function run(action: Action, mask?: number, rebuild = false) {
   const id = ++request;
   if (action !== "status") update({ busy: true, error: "", notice: "" });
   try {
+    const binding = state.binding;
     let status = await target.run(action, mask);
     if (id !== request) return false;
     let notice = "";
+    if ((rebuild || action === "clear") && binding !== state.binding)
+      throw Error("工作区已切换");
     if (rebuild) {
-      const complete = await target.rebuild();
+      const result = await target.rebuild();
       if (id !== request) return false;
+      if (binding !== state.binding) throw Error("工作区已切换");
       status = await target.run("status");
-      notice = complete
-        ? "已重新读取并索引当前工作树"
-        : "已重建可分析部分，覆盖不完整";
+      notice = result.limited
+        ? "工作树超出单次重建预算，已停止复用旧索引，将按需读取。"
+        : result.indexed === 0
+          ? "没有可重建的已保存文件"
+          : result.complete
+            ? "已重新分析 " + result.indexed + " 个文件"
+            : "已重建可分析部分，覆盖不完整";
     } else if (action === "clear")
       notice = "已停止复用当前项目的旧索引，下次查询时重新生成。";
     else if (action === "enable" && !status.allowed)
@@ -84,6 +99,8 @@ export const codeOptions = {
       listeners.delete(fn);
     };
   },
+  changed: () =>
+    update({ binding: state.binding + 1, status: undefined, notice: "" }),
   attach: (service: Host) => {
     host = service;
     return () => {

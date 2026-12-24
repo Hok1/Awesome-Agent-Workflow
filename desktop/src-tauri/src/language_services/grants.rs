@@ -69,6 +69,22 @@ fn invalid() -> io::Error {
 impl Ledger {
     // Only a host-verified private, local directory is eligible. No directory
     // creation or fall back to data_dir, temp, or the workspace in this layer.
+    // Another instance cannot edit a locked ledger. A durable fence still
+    // prevents it from blessing old grants on shutdown.
+    pub fn fence(home: &Path) -> io::Result<()> {
+        let path=home.join("revoked-v1");
+        if path.is_symlink(){return Err(invalid())}
+        let marker=File::options().create(true).truncate(false).write(true).open(path)?;
+        marker.set_len(1)?;
+        marker.sync_all()
+    }
+    pub fn current(&self)->bool {
+        let marker=self.home.join("revoked-v1");
+        !marker.is_symlink() && match marker.metadata() {
+            Ok(meta)=>meta.len()==0,
+            Err(err)=>err.kind()==io::ErrorKind::NotFound,
+        }
+    }
     pub fn open(private: Option<&Path>) -> io::Result<Self> {
         let home = private.ok_or_else(invalid)?;
         if !home.is_absolute() || !home.is_dir() || home.is_symlink() {
@@ -101,11 +117,16 @@ impl Ledger {
         // changed preferences failed mid-flight. Exit must explicitly call finish.
         file.set_len(0)?;
         file.sync_all()?;
-        Ok(Self {
-            file,
-            records,
-            home,
-        })
+        let mut ledger=Self{file,records,home};
+        if !ledger.current() {
+            ledger.records.clear();
+            let marker=ledger.home.join("revoked-v1");
+            if marker.is_symlink(){return Err(invalid())}
+            let marker=File::options().write(true).open(marker)?;
+            marker.set_len(0)?;
+            marker.sync_all()?;
+        }
+        Ok(ledger)
     }
     // Only called after separate native authorization. Never accept identities
     // from a renderer. physical_id must include root + worktree file identity.
@@ -118,6 +139,7 @@ impl Ledger {
         new_generation: impl FnOnce() -> u128,
     ) -> io::Result<String> {
         // Failed revalidation must not leave a reusable grant behind.
+        if !self.current(){return Err(invalid())}
         let previous = self.records.remove(project);
         let canonical = root.canonicalize()?;
         if physical_id.is_empty()
@@ -172,6 +194,7 @@ impl Ledger {
         self.records.remove(project);
     }
     pub fn finish(mut self) -> io::Result<()> {
+        if !self.current(){return Err(invalid())}
         let bytes = serde_json::to_vec(&self.records).map_err(|_| invalid())?;
         if bytes.len() > 1_048_560 {
             return Err(invalid());

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { codeOptions } from "../../../shared/codeOptions.ts";
+import { useEffect, useMemo, useState,useSyncExternalStore } from "react";
 import type { CandidatePage } from "../../host/types.ts";
 import type { DocumentsService } from "../service.ts";
 import type { Grant } from "../search/textLocation.ts";
@@ -85,6 +86,7 @@ export function useOutline(
 ) {
   const [state, set] = useState<State>();
   const [point, focus] = useState<Point>({ line: 0, character: 0 });
+  const settingsRevision=useSyncExternalStore(codeOptions.subscribe,codeOptions.read).revision;
   const [revision, refresh] = useState(0);
   useEffect(() => {
     if (!grant?.inspectCode || !el || !source || !insidePath(grant.root, path))
@@ -232,7 +234,7 @@ export function useOutline(
         () => {},
       );
     };
-  }, [documents, grant, path, source, el, revision]);
+  }, [documents, grant, path, source, el, revision,settingsRevision]);
   const current =
     state &&
     state.grant === grant &&

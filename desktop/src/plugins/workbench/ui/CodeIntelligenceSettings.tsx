@@ -98,7 +98,7 @@ export function CodeIntelligenceSettings() {
     ask("");
     expand("");
     if (code !== "unavailable") void options.run("status");
-  }, [code, scope]);
+  }, [code, scope, p.binding]);
   async function master(next: boolean) {
     if (!next) {
       pref.set(false);
@@ -175,6 +175,8 @@ export function CodeIntelligenceSettings() {
         files: status?.files,
         cache: status?.stats,
         budgetUsedBytes: status?.used,
+        privateWorkingSet: status?.treeBytes,
+        parses: status?.parses,
       },
       null,
       2,
@@ -417,6 +419,14 @@ export function CodeIntelligenceSettings() {
           desc="共享增量峰值目标 100 MB。右侧是 Core 当前预算记账值，不代表整个 Desktop 进程树的实际占用。"
         >
           {status ? (status.used / 1e6).toFixed(2) + " MB" : "未测量"}
+        </Row>
+        <Row
+          label="Desktop 实际内存"
+          desc="当前进程树的专用工作集快照，包含界面和子进程。代码智能单独增量需通过开关对照测量。"
+        >
+          {status?.treeBytes
+            ? (status.treeBytes / 1e6).toFixed(2) + " MB"
+            : "未测量"}
         </Row>
         <Row
           label="索引维护"

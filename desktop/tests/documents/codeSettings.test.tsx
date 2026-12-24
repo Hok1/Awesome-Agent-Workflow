@@ -64,38 +64,62 @@ it("构建无服务时禁用开关", async () => {
   }
 });
 it("真实设置组件等待宿主授权，语言联动 HTTP，撤销保留内存，维护操作二次确认", async () => {
- const {codeOptions}=await import("../../src/shared/codeOptions.ts");
- let allowed=false, mask=15;
- const run=vi.fn(async(action:string,bits?:number)=>{
-   if(action==="enable")allowed=true;
-   if(action==="disable")allowed=false;
-   if(action==="flags")mask=bits!;
-   return {allowed,mask,loaded:1,files:7,supported:true,used:3000000,stats:null};
- });
- const rebuild=vi.fn(async()=>false);
- const detach=codeOptions.attach({run,rebuild,queries:()=>[]});
- const off=preference.register(async()=>true,publish=>{publish("ready");return ()=>{}});
- try{
-  panel();
-  await screen.findByText("已关闭");
-  const click=(name:string)=>fireEvent.click(screen.getByLabelText(name));
-  click("本地代码导航与全文搜索");
-  await screen.findByText("已授权 · 本机私有目录");
-  expect(preference.read()).toBe("on");
-  click("Java");
-  await screen.findByText("请同时启用 Java 和 TypeScript / JavaScript。");
-  expect((screen.getByLabelText("HTTP 双向导航") as HTMLButtonElement).disabled).toBe(true);
-  click("Java");
-  await waitFor(()=>expect(codeOptions.http()).toBe(true));
-  click("在本机保存索引");
-  await screen.findByText("仅用内存");
-  expect(preference.read()).toBe("on");
-  fireEvent.click(screen.getByText("重建索引"));
-  expect(rebuild).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("确认重建索引"));
-  await screen.findByText("已重建可分析部分，覆盖不完整");
-  expect(rebuild).toHaveBeenCalledOnce();
-  fireEvent.click(screen.getByText("展开诊断"));
-  expect(screen.getByText("0.1.1 · c858cb3d")).toBeTruthy();
- }finally{act(()=>{preference.set(false);detach();off()})}
+  const { codeOptions } = await import("../../src/shared/codeOptions.ts");
+  let allowed = false,
+    mask = 15;
+  const run = vi.fn(async (action: string, bits?: number) => {
+    if (action === "enable") allowed = true;
+    if (action === "disable") allowed = false;
+    if (action === "flags") mask = bits!;
+    return {
+      allowed,
+      mask,
+      loaded: 1,
+      files: 7,
+      supported: true,
+      used: 3000000,
+      stats: null,
+    };
+  });
+  const rebuild = vi.fn(async () => ({ complete: false, indexed: 1 }));
+  const detach = codeOptions.attach({ run, rebuild, queries: () => [] });
+  const off = preference.register(
+    async () => true,
+    (publish) => {
+      publish("ready");
+      return () => {};
+    },
+  );
+  try {
+    panel();
+    await screen.findByText("已关闭");
+    const click = (name: string) =>
+      fireEvent.click(screen.getByLabelText(name));
+    click("本地代码导航与全文搜索");
+    await screen.findByText("已授权 · 本机私有目录");
+    expect(preference.read()).toBe("on");
+    click("Java");
+    await screen.findByText("请同时启用 Java 和 TypeScript / JavaScript。");
+    expect(
+      (screen.getByLabelText("HTTP 双向导航") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    click("Java");
+    await waitFor(() => expect(codeOptions.http()).toBe(true));
+    click("在本机保存索引");
+    await screen.findByText("仅用内存");
+    expect(preference.read()).toBe("on");
+    fireEvent.click(screen.getByText("重建索引"));
+    expect(rebuild).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("确认重建索引"));
+    await screen.findByText("已重建可分析部分，覆盖不完整");
+    expect(rebuild).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByText("展开诊断"));
+    expect(screen.getByText("0.1.1 · c858cb3d")).toBeTruthy();
+  } finally {
+    act(() => {
+      preference.set(false);
+      detach();
+      off();
+    });
+  }
 });

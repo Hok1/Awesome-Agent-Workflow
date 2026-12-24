@@ -33,7 +33,7 @@ fn apply(app:tauri::AppHandle,data:PathBuf,local:PathBuf,input:Value)->Result<Va
         let approved=op=="enable" && app.dialog().message(
             "默认将已保存文件的语义索引保存在本机私有目录，供重新打开项目时复用。索引可能包含类名、方法名、路径、接口 URL 和表达式。数据库未加密，不上传，不保存整份源码或未保存草稿。\n\n可随时在代码智能设置中关闭。"
         ).title("允许保存本地代码索引？").buttons(MessageDialogButtons::OkCancelCustom("允许保存".into(),"仅用内存".into())).blocking_show();
-        let _writer=crate::storage_preferences::WRITER.lock().map_err(|_|STALE)?;
+        let writer=crate::storage_preferences::WRITER.lock().map_err(|_|STALE)?;
         if lifecycle::closing() || crate::storage_location::data_dir(&app)?!=data{return Err(STALE.into())}
         let scope=active().filter(|s|s.data==data && s.verify().is_ok());
         let mut reset=false;
@@ -56,10 +56,11 @@ fn apply(app:tauri::AppHandle,data:PathBuf,local:PathBuf,input:Value)->Result<Va
             _=>return Err(STALE.into())
         }
         let allowed=lifecycle::permitted(&data);
+        drop(writer);
         
         let mut loaded=0u8;
         let mut stats:Option<(u64,u64,u64)>=None;
-        let mut files=0;
+        let mut files=0;let mut parses=None;
         if let Some(s)=scope{
             if reset {
                 s.cancel();
@@ -77,6 +78,8 @@ fn apply(app:tauri::AppHandle,data:PathBuf,local:PathBuf,input:Value)->Result<Va
             files=c.disk.len();
             #[cfg(windows)]
             if let Some((d,_))=&c.domain{stats=d.stats().ok()}
+            if let Some((d,_))=&c.domain{parses=Some(d.parses())}
+            if !active().is_some_and(|a|Arc::ptr_eq(&a,&s)){return Err(STALE.into())}
         }
-        Ok(json!({"allowed":allowed,"mask":FLAGS.load(Ordering::Acquire),"loaded":loaded,"files":files,"stats":stats,"used":BUDGET.get().map_or(0,|b|b.in_use()),"supported":cfg!(windows)&&local==data}))
+        Ok(json!({"allowed":allowed,"mask":FLAGS.load(Ordering::Acquire),"loaded":loaded,"files":files,"stats":stats,"parses":parses,"treeBytes":memory::tree_pws(),"used":BUDGET.get().map_or(0,|b|b.in_use()),"supported":cfg!(windows)&&local==data}))
 }

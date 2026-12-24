@@ -145,3 +145,15 @@ fn missing_membership_invalidates_previous_generation() {
             .unwrap()
     );
 }
+
+#[test]
+fn second_writer_fences_clean_exit(){
+ let home=dir();let root=dir();let good=state(true,"D:/lib");
+ let mut one=Ledger::open(Some(&home)).unwrap();
+ let generation=one.authorized(ID,Some(&good),&root,"id",||1).unwrap();
+ Ledger::fence(&home).unwrap();
+ assert!(!one.current());
+ assert!(one.finish().is_err());
+ let mut two=Ledger::open(Some(&home)).unwrap();
+ assert_ne!(generation,two.authorized(ID,Some(&good),&root,"id",||2).unwrap());
+}

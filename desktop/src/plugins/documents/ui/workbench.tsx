@@ -334,9 +334,9 @@ export function apply(ctx: Context): void {
           async rebuild(){
             const grant=binding.getSnapshot();
             if(!grant?.current())throw Error("失效");
-            const result=await grant.symbols("_");
+            const result=await grant.rebuild();
             if(!grant.current())throw Error("失效");
-            return result.complete;
+            return result;
           }
         });
         const unregister=navigationPreference.register(binding.available, (publish) => {
@@ -346,7 +346,7 @@ export function apply(ctx: Context): void {
             publish(path && isRemoteProjectPath(path) ? "ssh" :
               path && grant?.current() && pathKey(grant.root) === pathKey(projectFolderPath(path)) ? "ready" : "unbound");
           };
-          const offBinding = binding.subscribe(refresh);
+          const offBinding = binding.subscribe(()=>{codeOptions.changed();refresh()});
           const offWorkspace = workspace.subscribe(refresh);
           refresh();
           return () => { offBinding(); offWorkspace(); };

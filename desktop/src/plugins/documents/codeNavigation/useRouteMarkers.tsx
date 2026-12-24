@@ -1,5 +1,6 @@
 import { singleTarget } from "./singleTarget.ts";
-import { useEffect, useRef, useState } from "react";
+import { codeOptions } from "../../../shared/codeOptions.ts";
+import { useEffect, useRef, useState,useSyncExternalStore } from "react";
 import { NavigationPopup } from "./NavigationPopup.tsx";
 import { insidePath, pathKey, pathName } from "../../../shared/panelPaths.ts";
 import type { CandidatePage } from "../../host/types.ts";
@@ -66,6 +67,7 @@ export function useRouteMarkers(
 ) {
   const [data, setData] = useState<Markers>();
   const [popup, setPopup] = useState<Popup>();
+  const settingsRevision=useSyncExternalStore(codeOptions.subscribe,codeOptions.read).revision;
   const [revision, refresh] = useState(0);
   const seq = useRef(0);
 
@@ -188,7 +190,7 @@ export function useRouteMarkers(
         () => {},
       );
     };
-  }, [documents, grant, path, source, el, revision]);
+  }, [documents, grant, path, source, el, revision,settingsRevision]);
   const markers =
     data &&
     data.grant === grant &&

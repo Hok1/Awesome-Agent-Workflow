@@ -9,6 +9,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     env:
+      TAURI_CONFIG: '{"bundle":{"resources":null}}'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
     defaults:
@@ -25,6 +26,7 @@ jobs:
       - run: npm run typecheck
       - if: always()
         run: cargo check --locked --lib --manifest-path src-tauri/Cargo.toml --features local-navigation
+      - run: cargo test --locked --lib --manifest-path src-tauri/Cargo.toml navigation_native_restart -- --nocapture
       - if: always()
         run: cargo test --locked --manifest-path java-navigation-g1/Cargo.toml --test grants --test lifecycle --test shared_runtime -- --test-threads=1
       - if: always()

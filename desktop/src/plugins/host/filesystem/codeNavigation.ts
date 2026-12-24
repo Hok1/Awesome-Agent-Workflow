@@ -112,6 +112,7 @@ export function navigationForGrant(
   return {
     canDiscoverRoutes: () => pending === 0,
     id: session,
+    rebuild:()=>call<{complete:boolean;indexed:number;limited?:boolean}>("code_navigation",{input:{op:"rebuild",root,session}}),
     historyKey,
     related,
     root,
