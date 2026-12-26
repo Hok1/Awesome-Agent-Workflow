@@ -1,0 +1,259 @@
+name: Offline full setup comparison
+on:
+  push:
+    branches: [codex/nav-full-compare-d98577020]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [c66c15f4354359e1e9ecd69d986bdfbbd05a42db, d985770205fb2ac4ddc85af4db94c076531a711f]
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      CACHE_ONLY: 'false'
+      RELEASE_PROFILE: local-size
+      AAW_DESKTOP_CI_RELEASE: 'true'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    defaults:
+      run:
+        working-directory: desktop
+        shell: pwsh
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
+          ref: ${{ matrix.rev }}
+          persist-credentials: false
+
+      - name: Set up Rust stable
+        id: release_toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $rustCommit = (rustc -vV | Select-String '^commit-hash: (\w+)$').Matches[0].Groups[1].Value
+          $workflowSource = git rev-parse HEAD:desktop/workflow-engine-rs
+          if ($LASTEXITCODE -ne 0 -or !$rustCommit -or !$workflowSource) { throw 'Cannot determine Workflow service cache inputs' }
+          $slidesSource = git rev-parse HEAD:desktop/prototypes/presentation
+          if ($LASTEXITCODE -ne 0 -or !$slidesSource) { throw 'Cannot determine presentation editor cache inputs' }
+          $opsSource = git rev-parse HEAD:desktop/ops-sidecar
+          if ($LASTEXITCODE -ne 0 -or !$opsSource) { throw 'Cannot determine ops-sidecar cache inputs' }
+          $go = (Get-Content ops-sidecar/version.json -Raw | ConvertFrom-Json).goToolchain
+          if ($go -cnotmatch '^go(\d+\.\d+\.\d+)$') { throw 'Expected a pinned ops-sidecar Go toolchain' }
+          "go=$($Matches[1])" >> $env:GITHUB_OUTPUT
+          "rust=$rustCommit" >> $env:GITHUB_OUTPUT
+          "workflow=$workflowSource" >> $env:GITHUB_OUTPUT
+          "slides=$slidesSource" >> $env:GITHUB_OUTPUT
+          "ops=$opsSource" >> $env:GITHUB_OUTPUT
+
+      - name: Select desktop release profile
+        if: env.RELEASE_PROFILE != 'standard'
+        run: |
+          $lto = if ($env:RELEASE_PROFILE -eq 'local-size') { 'false' } else { 'thin' }
+          $units = if ($env:RELEASE_PROFILE -eq 'local-size') { 16 } else { 8 }
+          "CARGO_PROFILE_RELEASE_LTO=$lto" >> $env:GITHUB_ENV
+          "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=$units" >> $env:GITHUB_ENV
+          if ($env:RELEASE_PROFILE -like '*-size') {
+            'CARGO_PROFILE_RELEASE_OPT_LEVEL=s' >> $env:GITHUB_ENV
+          }
+
+      - name: Validate Desktop version and tag
+        id: version
+        if: env.CACHE_ONLY != 'true'
+        run: |
+          $package = Get-Content package.json -Raw | ConvertFrom-Json
+          $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $cargo = Get-Content src-tauri/Cargo.toml -Raw
+          $section = [regex]::Match($cargo, '(?ms)^\[package\]\s*(.*?)(?=^\[|\z)').Groups[1].Value
+          $rustVersion = [regex]::Match($section, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          $version = $package.version
+          if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw "Expected a stable Desktop version, got $version"
+          }
+          if ($version -ne $config.version -or $version -ne $rustVersion) {
+            throw "Desktop package.json, tauri.conf.json and Cargo.toml versions must match"
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -cne "desktop-v$version") {
+              throw "Tag $env:GITHUB_REF_NAME must match desktop-v$version"
+            }
+            git merge-base --is-ancestor HEAD origin/main
+            if ($LASTEXITCODE -ne 0) { throw 'Release tag must point to a commit on main' }
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Keep Cargo package identity stable across releases
+        if: env.CACHE_ONLY != 'true'
+        shell: python
+        run: |
+          import json, pathlib, tomllib
+          version = json.loads(pathlib.Path('package.json').read_bytes())['version']
+          for name in ('Cargo.toml', 'Cargo.lock'):
+              path = pathlib.Path('src-tauri', name)
+              raw = path.read_bytes()
+              data = tomllib.loads(raw.decode())['package']
+              entry = data if isinstance(data, dict) else next(p for p in data if p['name'] == 'desktop')
+              assert entry['version'] == version
+              needle = f'version = "{version}"'.encode()
+              assert raw.count(needle) == 1
+              path.write_bytes(raw.replace(needle, b'version = "0.1.127"'))
+
+      - name: Cache Rust dependencies and build output
+        id: rust_cache
+        if: false
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          shared-key: ${{ env.RELEASE_PROFILE == 'standard' && 'desktop-windows-x64-release' || format('desktop-windows-x64-release-{0}', env.RELEASE_PROFILE) }}
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/workflow-engine-rs -> target
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' }}
+
+      - name: Restore Workflow service executable
+        id: workflow_cache
+        if: false
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: desktop/workflow-engine-rs/dist/workflow_service.exe
+          key: desktop-workflow-service-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ steps.release_toolchain.outputs.workflow }}-${{ hashFiles('.cargo/**', 'desktop/.cargo/**', 'desktop/scripts/build-workflow-service.mjs', 'desktop/scripts/prepare-release-assets.mjs') }}
+
+      - name: Restore presentation editor executable
+        id: slides_cache
+        if: false
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            desktop/prototypes/presentation/dist/aaw-slides.exe
+            desktop/prototypes/presentation/.release.sha256
+          key: desktop-slides-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ steps.release_toolchain.outputs.slides }}-${{ hashFiles('.cargo/**', 'desktop/.cargo/**', 'desktop/prototypes/.cargo/**', 'desktop/scripts/build-presentation.mjs', 'desktop/scripts/prepare-release-assets.mjs') }}
+
+      - name: Restore ops-sidecar executable and build receipt
+        id: ops_cache
+        if: false
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            desktop/ops-sidecar/dist/ops-sidecar.exe
+            desktop/ops-sidecar/.build-receipt.json
+          key: desktop-ops-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.go }}-${{ steps.release_toolchain.outputs.ops }}-${{ hashFiles('desktop/scripts/fetch-ops-sidecar.mjs', 'desktop/scripts/prepare-release-assets.mjs') }}
+
+      - name: Set up Node.js for sidecar warm-up
+        if: >-
+          env.CACHE_ONLY == 'true' && steps.rust_cache.outputs.cache-hit == 'true' &&
+          (steps.workflow_cache.outputs.cache-hit != 'true' || steps.slides_cache.outputs.cache-hit != 'true' || steps.ops_cache.outputs.cache-hit != 'true')
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Install frontend dependencies
+        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
+        uses: ./desktop/scripts/ci-node
+
+      - name: Set up Go for the ops-sidecar
+        if: steps.ops_cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c # v6.1.0
+        with:
+          go-version: ${{ steps.release_toolchain.outputs.go }}
+          cache: false
+
+      - name: Restore built-in speech engine
+        id: voice_cache
+        if: env.CACHE_ONLY != 'true' && false
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            desktop/voice-input/dist
+            desktop/voice-input/target/engine.sha256
+          key: desktop-voice-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('.cargo/**', 'desktop/.cargo/**', 'desktop/voice-input/**', 'desktop/scripts/*voice*') }}
+
+      - name: Cache verified speech resources
+        if: env.CACHE_ONLY != 'true' && steps.voice_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: desktop/voice-input/target/model-cache
+          key: sensevoice-C71F0CE00BEC95B07744E116345E33D8CBBE08CEF896382CF907BF4B51A2CD51
+
+      - name: Stage built-in speech engine and verified model
+        if: env.CACHE_ONLY != 'true'
+        env:
+          VOICE_CACHE_HIT: ${{ steps.voice_cache.outputs.cache-hit }}
+        run: |
+          if ($env:VOICE_CACHE_HIT -ne 'true') {
+            ./voice-input/prepare-ci.ps1 -Cache "$PWD/voice-input/target/model-cache"
+          }
+          ./voice-input/check-dist.ps1 -Record:($env:VOICE_CACHE_HIT -ne 'true')
+
+      - name: Save verified speech engine
+        if: >-
+          env.CACHE_ONLY != 'true' && false &&
+          steps.voice_cache.outputs.cache-hit != 'true' && github.ref_type == 'branch'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            desktop/voice-input/dist
+            desktop/voice-input/target/engine.sha256
+          key: ${{ steps.voice_cache.outputs.cache-primary-key }}
+
+      - name: Restore compressed installer components
+        if: env.CACHE_ONLY != 'true' && false
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            out/components.exe
+            out/components.cache
+          key: win-components-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.workflow }}-${{ steps.release_toolchain.outputs.slides }}-${{ hashFiles('desktop/voice-input/dist/aaw-voice.exe','desktop/workflow-engine-rs/dist/workflow_service.exe','desktop/prototypes/presentation/dist/aaw-slides.exe','desktop/voice-input/bundled.json','desktop/voice-input/src/**','desktop/scripts/cache-components.py','desktop/scripts/build-workflow-service.mjs','desktop/scripts/build-presentation.mjs') }}
+
+      - name: Restore incremental Desktop compilation
+        if: env.CACHE_ONLY != 'true' && false
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: desktop/src-tauri/target/x86_64-pc-windows-msvc/release/incremental
+          key: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('desktop/src-tauri/src/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/src-tauri/build.rs') }}
+          restore-keys: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-
+
+      - name: Build production executable and NSIS installer
+        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
+        env:
+          AAW_WORKFLOW_CACHE_HIT: ${{ steps.workflow_cache.outputs.cache-hit }}
+          AAW_SLIDES_CACHE_HIT: ${{ steps.slides_cache.outputs.cache-hit }}
+          AAW_OPS_CACHE_HIT: ${{ steps.ops_cache.outputs.cache-hit }}
+        run: |
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          [string[]]$bundle = if ($env:CACHE_ONLY -eq 'true') { @('--no-bundle') } else { @('--bundles', 'nsis', '--config', 'src-tauri/tauri.full-offline.conf.json') }
+          $env:VITE_FULL_OFFLINE = "1"
+          if ($env:CACHE_ONLY -ne 'true') {
+            $env:CARGO_INCREMENTAL = '1'
+            $env:AAW_COMPONENT_ROOT = (Resolve-Path ..).Path
+            $template = Get-Content src-tauri/installer/installer.nsi -Raw
+            $stub = @'
+          !ifndef AAW_DELTA
+          !system 'python "$%AAW_COMPONENT_ROOT%\desktop\scripts\cache-components.py" "${NSISDIR}\makensis.exe"' = 0
+          !define AAW_COMPONENT_CACHE "$%AAW_COMPONENT_ROOT%\out\components.exe"
+          !endif
+          '@
+            ($stub.Replace('$%AAW_COMPONENT_ROOT%', $env:AAW_COMPONENT_ROOT) + "`n" + $template) | Set-Content src-tauri/installer/cached.nsi -Encoding utf8NoBOM
+            $bundle += @('--config', '{"bundle":{"windows":{"nsis":{"template":"installer/cached.nsi"}}}}')
+            "AAW_PACKED_COMPONENTS=true" >> $env:GITHUB_ENV
+          }
+          npm run tauri -- build --ci --target x86_64-pc-windows-msvc --features full-offline @bundle -- --locked --timings
+          $buildExit = $LASTEXITCODE
+          exit $buildExit
+
+      - name: Record full offline installer
+        run: |
+          if ((git rev-parse HEAD) -ne '${{ matrix.rev }}') { throw 'Unexpected checkout' }
+          $release = 'src-tauri/target/x86_64-pc-windows-msvc/release'
+          $files = @(Get-ChildItem "$release/bundle/nsis" -File -Filter '*.exe')
+          if ($files.Count -ne 1) { throw 'Missing full installer' }
+          $f = $files[0]
+          "MEASURE rev=$(git rev-parse HEAD) bytes=$($f.Length) sha256=$((Get-FileHash $f.FullName).Hash) toolchain=$(rustc -V) image=$env:ImageVersion"
+          git grep -n -w -E 'lab1|lab2' HEAD -- src src-tauri/src vite.config.ts
+          if ($LASTEXITCODE -ne 1) { throw 'Unexpected lab reference' }
+          exit 0
